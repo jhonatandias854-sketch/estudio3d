@@ -82,6 +82,24 @@ create table if not exists public.trends (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.orders (
+  id uuid primary key default gen_random_uuid(),
+  customer text not null,
+  contact text default '',
+  product_id uuid references public.products(id) on delete set null,
+  product_name text not null default '',
+  qty int not null default 1 check (qty > 0),
+  color text default '',
+  unit_price numeric(12,2) not null default 0,
+  status text not null default 'novo' check (status in ('novo','pago','imprimindo','pronto','enviado','cancelado')),
+  due_date date,
+  notes text default '',
+  transaction_id uuid references public.transactions(id) on delete set null,
+  stock_deducted boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- Segurança: só administradores leem e escrevem as tabelas
 alter table public.admins enable row level security;
 alter table public.settings enable row level security;
@@ -89,6 +107,7 @@ alter table public.filaments enable row level security;
 alter table public.products enable row level security;
 alter table public.transactions enable row level security;
 alter table public.trends enable row level security;
+alter table public.orders enable row level security;
 
 drop policy if exists admins_self on public.admins;
 create policy admins_self on public.admins for select to authenticated using (user_id = (select auth.uid()));
@@ -96,7 +115,7 @@ create policy admins_self on public.admins for select to authenticated using (us
 do $$
 declare t text;
 begin
-  foreach t in array array['settings','filaments','products','transactions','trends'] loop
+  foreach t in array array['settings','filaments','products','transactions','trends','orders'] loop
     execute format('drop policy if exists admin_all on public.%I', t);
     execute format('create policy admin_all on public.%I for all to authenticated using ((select private.is_admin())) with check ((select private.is_admin()))', t);
   end loop;

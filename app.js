@@ -34,8 +34,10 @@ const SELLABLE = ['comercial', 'comprada'];
 const AVAIL = ['Pronta entrega', 'Sob encomenda', 'Esgotado'];
 const TX_CATS = ['Venda', 'Filamento', 'Energia', 'Manutenção', 'Peças de reposição', 'Embalagem', 'Frete', 'Marketing', 'Impressora', 'Acessórios', 'Ferramentas', 'Outros'];
 const KIND = { receita: ['Receita', 'ok'], despesa: ['Despesa', 'bad'], investimento: ['Investimento', 'blue'] };
-const ADMIN = ['painel', 'produtos', 'filamentos', 'financas', 'tendencias', 'config'];
-const TABLES = ['filaments', 'products', 'transactions', 'trends'];
+const ADMIN = ['painel', 'pedidos', 'produtos', 'filamentos', 'financas', 'tendencias', 'config'];
+const TABLES = ['filaments', 'products', 'transactions', 'trends', 'orders'];
+const OSTATUS = { novo: ['Novo', 'blue'], pago: ['Pago', 'warn'], imprimindo: ['Imprimindo', 'warn'], pronto: ['Pronto', 'ok'], enviado: ['Enviado', ''], cancelado: ['Cancelado', 'bad'] };
+const OFLOW = ['novo', 'pago', 'imprimindo', 'pronto', 'enviado'];
 
 // ---------- dados de exemplo ----------
 function seed() {
@@ -73,7 +75,9 @@ function seed() {
     tr('chaveiro personalizado', 74, 'Exemplo: bom para encomendas de empresas e festas.', 'Personalizados'),
     tr('vaso 3d', 55, '', 'Decoração'), tr('suporte para controle', 48, '', 'Utilidades'), tr('luminária 3d', 40, '', 'Decoração')
   ];
-  return { sample: true, settings: { ...DEFAULTS }, filaments: [preto, branco, laranja, dourado], products, transactions, trends };
+  const o = (customer, p, qty, color, status, days, unit_price) => { const d = new Date(); d.setDate(d.getDate() + days); return { id: uid(), customer, contact: '', product_id: p.id, product_name: p.name, qty, color, unit_price, status, due_date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, notes: '', transaction_id: null, stock_deducted: false, created_at: new Date().toISOString() }; };
+  const orders = [o('Ana (exemplo)', products[1], 2, 'Branco', 'pago', 2, 49.9), o('Carlos (exemplo)', products[0], 1, 'Laranja', 'novo', 4, 34.9), o('Bia (exemplo)', products[3], 5, 'Preto e laranja', 'imprimindo', 1, 15.9)];
+  return { sample: true, settings: { ...DEFAULTS }, filaments: [preto, branco, laranja, dourado], products, transactions, trends, orders };
 }
 
 // ---------- armazenamento ----------
@@ -102,7 +106,7 @@ class SupaStore {
   constructor(sb) { this.mode = 'supabase'; this.sb = sb; }
   async q(p) { const { data, error } = await p; if (error) throw error; return data; }
   list(t) {
-    const o = { products: ['created_at', false], transactions: ['date', false], filaments: ['name', true], trends: ['interest', false] }[t];
+    const o = { products: ['created_at', false], transactions: ['date', false], orders: ['created_at', false], filaments: ['name', true], trends: ['interest', false] }[t];
     return this.q(this.sb.from(t).select('*').order(o[0], { ascending: o[1] }));
   }
   upsert(t, row) { const r = { ...row }; if (!r.id) delete r.id; return this.q(this.sb.from(t).upsert(r).select().single()); }
@@ -119,7 +123,7 @@ class SupaStore {
 
 // ---------- estado ----------
 let store, sb = null, session = null, loaded = false, pub = null;
-const state = { settings: { ...DEFAULTS }, filaments: [], products: [], transactions: [], trends: [] };
+const state = { settings: { ...DEFAULTS }, filaments: [], products: [], transactions: [], trends: [], orders: [] };
 const ui = { cat: 'Todas', q: '', pfilter: 'todos', finMonth: monthKey(todayStr()), finAll: false, compare: new Set(), tcat: 'Todas', geo: 'BR' };
 try { const g = localStorage.getItem('estudio3d:geo'); if (/^BR(-[A-Z]{2})?$/.test(g || '')) ui.geo = g; } catch {}
 const app = $('#app');
@@ -251,13 +255,14 @@ const media = (img, colors, name) => img ? `<img src="${esc(img)}" alt="${esc(na
 const logo = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#ff5a1f"/><rect x="9" y="5" width="14" height="9" rx="2" fill="#1c1a18"/><polygon points="12,14 20,14 17.5,18 14.5,18" fill="#1c1a18"/><rect x="7" y="21" width="18" height="2.6" rx="1.3" fill="#fff"/><rect x="9" y="24.6" width="14" height="2.6" rx="1.3" fill="#fff" opacity=".8"/></svg>`;
 const ICONS = {
   painel: '<path d="M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z"/>',
+  pedidos: '<path d="M9 2h6a1 1 0 0 1 1 1v1h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3V3a1 1 0 0 1 1-1zm1 2v2h4V4zM7 10v2h10v-2zm0 4v2h7v-2z"/>',
   produtos: '<path d="M12 2 3 7v10l9 5 9-5V7zm0 2.3L18.6 8 12 11.7 5.4 8zM5 9.7l6 3.4v6.6l-6-3.3zm8 10v-6.6l6-3.4v6.7z"/>',
   filamentos: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 6a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 2.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/>',
   financas: '<path d="M4 20h16v2H4zm1-3h3V9H5zm5.5 0h3V4h-3zM16 17h3v-6h-3z"/>',
   tendencias: '<path d="m3 17 6-6 4 4 7-7v5h2V4h-9v2h5l-5 5-4-4-8 8z"/>',
   config: '<path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.4-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4L10.6 6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.4 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.7h4l.4-2.7a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/>'
 };
-const NAV = { painel: 'Painel', produtos: 'Peças e custos', filamentos: 'Filamentos', financas: 'Finanças', tendencias: 'Tendências', config: 'Configurações' };
+const NAV = { painel: 'Painel', pedidos: 'Pedidos', produtos: 'Peças e custos', filamentos: 'Filamentos', financas: 'Finanças', tendencias: 'Tendências', config: 'Configurações' };
 
 // ---------- roteamento ----------
 const route = () => (location.hash.slice(1) || 'loja');
@@ -383,6 +388,10 @@ VIEWS.painel = () => {
     if (p.published && !SELLABLE.includes(p.license)) alerts.push(['bad', `<b>${esc(p.name)}</b> está visível, mas a licença é “${esc(LICENSES[p.license] || 'não verificada')}”.`]);
     if (c.profit < 0) alerts.push(['bad', `<b>${esc(p.name)}</b> está com prejuízo no preço atual.`]);
   }
+  const today = todayStr();
+  for (const od of state.orders || []) if (!['pronto', 'enviado', 'cancelado'].includes(od.status) && od.due_date && od.due_date < today) alerts.unshift(['bad', `Pedido de <b>${esc(od.customer)}</b> (${esc(od.product_name)}) passou do prazo.`]);
+  const openN = (state.orders || []).filter(od => !['enviado', 'cancelado'].includes(od.status)).length;
+  if (openN) alerts.unshift(['blue', `<a href="#pedidos"><b>${openN} pedido${openN > 1 ? 's' : ''} em aberto</b></a>`]);
   for (const f of state.filaments) if (f.in_stock && num(f.remaining_g) < 200) alerts.push(['warn', `Filamento <b>${esc(f.name)}</b> com só ${fmt(num(f.remaining_g))} g.`]);
   const delta = lucroAnt ? (lucro - lucroAnt) / Math.abs(lucroAnt) * 100 : null;
   return head(title, sub, `<button class="btn" data-act="tx-new">Lançar receita/despesa</button>`) + `
@@ -568,6 +577,102 @@ function openSell(p) {
   const f = $('#sform'), t = () => { $('#stot').textContent = `Total: ${brl(num(f.qty.value) * num(f.price.value))} · lucro estimado ${brl(num(f.qty.value) * (num(f.price.value) * (1 - num(state.settings.fee) / 100) - c.cost))}`; };
   f.addEventListener('input', t); t();
 }
+
+// ---------- pedidos ----------
+async function deductStock(p, qty) {
+  const c = calc(p); if (!(c.est > 0)) return;
+  const k = c.real / c.est;
+  for (const l of p.materials || []) { const fl = fil(l.filament_id); if (fl) await store.upsert('filaments', { ...fl, remaining_g: Math.max(0, r2(num(fl.remaining_g) - num(l.grams) * k * qty)) }); }
+  state.filaments = await store.list('filaments');
+}
+function needs(p, qty) {
+  if (!p) return [];
+  const c = calc(p), k = c.est > 0 ? c.real / c.est : 1, out = [];
+  for (const l of p.materials || []) {
+    const f = fil(l.filament_id), g = num(l.grams) * k * qty;
+    if (!f) out.push('filamento não cadastrado'); else if (!f.in_stock || num(f.remaining_g) < g) out.push(`${f.name}: precisa ${fmt(g)} g, tem ${fmt(num(f.remaining_g))} g`);
+  }
+  return out;
+}
+const oTotal = o => num(o.unit_price) * num(o.qty);
+const waDigits = v => { let d = String(v || '').replace(/\D/g, ''); if (d.length === 10 || d.length === 11) d = '55' + d; return d; };
+function waMsg(o) {
+  const nome = o.customer.split(' ')[0], item = `${o.qty}x ${o.product_name}${o.color ? ` (${o.color})` : ''}`, loja = state.settings.store_name;
+  return {
+    novo: `Olá, ${nome}! Recebemos seu pedido na ${loja}: ${item}, total ${brl(oTotal(o))}. Assim que o pagamento for confirmado, ele entra na fila de impressão.`,
+    pago: `Oi, ${nome}! Pagamento confirmado ✅ Seu pedido (${item}) já está na fila de impressão.`,
+    imprimindo: `Oi, ${nome}! Seu pedido (${item}) acabou de entrar na impressora 🖨️ Te aviso quando ficar pronto.`,
+    pronto: `Oi, ${nome}! Seu pedido (${item}) está pronto 🎉 Vamos combinar a entrega?`,
+    enviado: `Oi, ${nome}! Seu pedido (${item}) foi enviado 📦 Qualquer coisa é só chamar.`,
+    cancelado: `Oi, ${nome}! Seu pedido (${item}) foi cancelado. Se quiser, é só chamar para refazer.`
+  }[o.status];
+}
+// Ao chegar em "pronto" (ou depois), lança a venda e desconta o filamento uma única vez.
+async function applyOrder(o) {
+  const p = state.products.find(x => x.id === o.product_id);
+  const done = ['pronto', 'enviado'].includes(o.status);
+  if (done && !o.transaction_id && oTotal(o) > 0) {
+    const tx = await store.upsert('transactions', { date: todayStr(), kind: 'receita', category: 'Venda', description: `${o.qty}x ${o.product_name} – ${o.customer}`, amount: r2(oTotal(o)), product_id: o.product_id || null });
+    o.transaction_id = tx.id; state.transactions = await store.list('transactions');
+  }
+  if (done && !o.stock_deducted && p) { await deductStock(p, num(o.qty)); o.stock_deducted = true; }
+  o.updated_at = new Date().toISOString();
+  const { id, customer, contact, product_id, product_name, qty, color, unit_price, status, due_date, notes, transaction_id, stock_deducted, updated_at } = o;
+  return save('orders', { id, customer, contact, product_id: product_id || null, product_name, qty: Math.max(1, Math.round(num(qty))), color, unit_price: r2(num(unit_price)), status, due_date: due_date || null, notes, transaction_id: transaction_id || null, stock_deducted: !!stock_deducted, updated_at },
+    status === 'pronto' ? 'Pedido pronto: venda lançada e estoque atualizado' : 'Pedido salvo');
+}
+VIEWS.pedidos = () => {
+  const all = state.orders || [], f = ui.ofilter || 'abertos';
+  const list = all.filter(o => f === 'todos' || (f === 'abertos' ? !['enviado', 'cancelado'].includes(o.status) : o.status === f))
+    .sort((a, b) => OFLOW.indexOf(a.status) - OFLOW.indexOf(b.status) || String(a.due_date || '9').localeCompare(String(b.due_date || '9')));
+  const count = k => all.filter(o => o.status === k).length, today = todayStr();
+  const chips = [['abertos', `Em aberto (${all.filter(o => !['enviado', 'cancelado'].includes(o.status)).length})`], ...OFLOW.map(k => [k, `${OSTATUS[k][0]} (${count(k)})`]), ['cancelado', 'Cancelados'], ['todos', 'Todos']];
+  return head('Pedidos', 'Do WhatsApp até a entrega. O botão <b>Imprimir</b> abre o projeto no MakerWorld (no celular, no Bambu Handy). Ao marcar <b>Pronto</b>, a venda entra em Finanças e o filamento sai do estoque.', `<button class="btn" data-act="o-new">Novo pedido</button>`) + `
+  <div class="chips hscroll" role="group" aria-label="Filtrar pedidos" style="margin-top:0">${chips.map(([k, l]) => `<button class="chip" data-act="o-filter" data-v="${k}" aria-pressed="${k === f}">${l}</button>`).join('')}</div>
+  ${list.length ? `<div class="fcards">${list.map(o => {
+    const p = state.products.find(x => x.id === o.product_id), miss = ['novo', 'pago', 'imprimindo'].includes(o.status) ? needs(p, num(o.qty)) : [];
+    const late = !['pronto', 'enviado', 'cancelado'].includes(o.status) && o.due_date && o.due_date < today;
+    const nxt = OFLOW[OFLOW.indexOf(o.status) + 1], wa = waDigits(o.contact);
+    return `<div class="fcard">
+      <div style="display:flex;gap:12px;align-items:center"><div class="thumb">${media(p?.image, p ? calc(p).colors : [], o.product_name)}</div>
+        <div style="flex:1"><h3>${esc(o.customer)}</h3><div class="small muted">${esc(o.qty)}x ${esc(o.product_name)}${o.color ? ' · ' + esc(o.color) : ''}</div></div>
+        <span class="badge dot ${OSTATUS[o.status]?.[1] || ''}">${OSTATUS[o.status]?.[0] || esc(o.status)}</span></div>
+      <div class="grid2 small"><div><span class="muted">Total</span><br><b>${brl(oTotal(o))}</b></div><div><span class="muted">Entrega</span><br><b style="color:${late ? 'var(--bad)' : 'inherit'}">${o.due_date ? dateBR(o.due_date) + (late ? ' · atrasado' : '') : '—'}</b></div></div>
+      ${miss.length ? `<div class="small" style="color:var(--warn)">⚠ Falta filamento: ${esc(miss.join('; '))}</div>` : ''}
+      ${o.notes ? `<div class="small muted">${esc(o.notes)}</div>` : ''}
+      <div class="acts" style="justify-content:flex-start">
+        ${['novo', 'pago', 'imprimindo'].includes(o.status) ? (p?.makerworld_url ? `<a class="btn orange sm" href="${esc(p.makerworld_url)}" target="_blank" rel="noopener">Imprimir</a>` : `<button class="btn orange sm" data-act="o-noprint">Imprimir</button>`) : ''}
+        ${nxt && o.status !== 'cancelado' ? `<button class="btn sm" data-act="o-next" data-id="${esc(o.id)}">Marcar ${OSTATUS[nxt][0].toLowerCase()}</button>` : ''}
+        ${wa ? `<a class="btn ghost sm" href="https://wa.me/${wa}?text=${encodeURIComponent(waMsg(o))}" target="_blank" rel="noopener">Avisar no WhatsApp</a>` : ''}
+        <button class="btn ghost sm" data-act="o-edit" data-id="${esc(o.id)}">Editar</button></div></div>`;
+  }).join('')}</div>` : `<div class="empty"><b>Nenhum pedido aqui.</b><span>Quando alguém pedir pelo WhatsApp, registre aqui em segundos.</span><button class="btn" data-act="o-new">Novo pedido</button></div>`}`;
+};
+function openOrder(o) {
+  const isNew = !o;
+  o = o ? { ...o } : { customer: '', contact: '', product_id: '', product_name: '', qty: 1, color: '', unit_price: '', status: 'novo', due_date: '', notes: '' };
+  const colors = [...new Set(state.filaments.map(f => f.color).filter(Boolean))];
+  openModal(isNew ? 'Novo pedido' : 'Editar pedido', `<form id="oform" style="display:grid;gap:14px" novalidate>
+    <div class="grid2"><label class="f">Cliente<input name="customer" value="${esc(o.customer)}" required></label>
+      <label class="f">WhatsApp<input name="contact" inputmode="tel" value="${esc(o.contact)}" placeholder="11 99999-8888"></label></div>
+    <label class="f">Peça<select name="product_id"><option value="">Escolha a peça</option>${state.products.map(p => `<option value="${esc(p.id)}" ${p.id === o.product_id ? 'selected' : ''}>${esc(p.name)} · ${brl(calc(p).price)}</option>`).join('')}</select></label>
+    <div class="grid3"><label class="f">Quantidade<input name="qty" inputmode="numeric" value="${esc(o.qty)}"></label>
+      <label class="f">Preço unitário (R$)<input name="unit_price" inputmode="decimal" value="${o.unit_price === '' ? '' : fmt(num(o.unit_price), 2)}"></label>
+      <label class="f">Cor<input name="color" list="ocolors" value="${esc(o.color)}"><datalist id="ocolors">${colors.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label></div>
+    <div class="grid2"><label class="f">Entrega até<input type="date" name="due_date" value="${esc(o.due_date || '')}"></label>
+      <label class="f">Situação<select name="status">${Object.entries(OSTATUS).map(([k, [l]]) => `<option value="${k}" ${k === o.status ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+    <label class="f">Observações<textarea name="notes" placeholder="Personalização, endereço, forma de pagamento…">${esc(o.notes)}</textarea></label>
+    <p class="small" id="oinfo"></p></form>`,
+    `${isNew ? '' : `<button class="btn danger" data-act="del" data-t="orders" data-id="${esc(o.id)}">Excluir</button>`}<button class="btn ghost" data-act="close">Cancelar</button><button class="btn" data-act="o-save" data-id="${esc(o.id || '')}">Salvar</button>`, true);
+  const form = $('#oform');
+  const info = () => {
+    const p = state.products.find(x => x.id === form.product_id.value), qty = Math.max(1, Math.round(num(form.qty.value)));
+    const miss = needs(p, qty), total = qty * num(form.unit_price.value);
+    $('#oinfo').innerHTML = p ? `Total <b>${brl(total)}</b> · lucro estimado <b>${brl(qty * (num(form.unit_price.value) * (1 - num(state.settings.fee) / 100) - calc(p).cost))}</b>${miss.length ? `<br><span style="color:var(--warn)">⚠ Falta filamento: ${esc(miss.join('; '))}</span>` : ''}` : '';
+  };
+  form.product_id.addEventListener('change', () => { const p = state.products.find(x => x.id === form.product_id.value); if (p) form.unit_price.value = fmt(calc(p).price, 2); info(); });
+  form.addEventListener('input', info); info();
+}
+afterRender.pedidos = () => {};
 
 // ---------- filamentos ----------
 VIEWS.filamentos = () => head('Filamentos', 'Preço por quilo e quanto sobra em cada rolo. Peças com filamento em falta ficam sinalizadas.', `<button class="btn" data-act="f-new">Novo filamento</button>`) +
@@ -769,12 +874,20 @@ const ACTS = {
     const p = state.products.find(x => x.id === b.dataset.id), f = $('#sform'), qty = Math.max(1, Math.round(num(f.qty.value))), price = num(f.price.value), c = calc(p);
     if (!(price > 0)) { toast('Informe o preço.', true); return; }
     if (!await save('transactions', { date: f.date.value || todayStr(), kind: 'receita', category: 'Venda', description: `${qty}x ${p.name}`, amount: r2(qty * price), product_id: p.id }, 'Venda registrada')) return;
-    if (f.deduct.checked && c.est > 0) {
-      const k = c.real / c.est;
-      for (const l of p.materials || []) { const fl = fil(l.filament_id); if (fl) await store.upsert('filaments', { ...fl, remaining_g: Math.max(0, r2(num(fl.remaining_g) - num(l.grams) * k * qty)) }); }
-      state.filaments = await store.list('filaments');
-    }
+    if (f.deduct.checked) await deductStock(p, qty);
     closeModal(); rerender();
+  },
+  'o-new': () => openOrder(null),
+  'o-edit': b => openOrder(state.orders.find(o => o.id === b.dataset.id)),
+  'o-filter': b => { ui.ofilter = b.dataset.v; renderAdmin('pedidos'); },
+  'o-noprint': () => toast('Cadastre o link do MakerWorld nesta peça (Peças e custos → Editar) para imprimir com um toque.', true),
+  'o-next': async b => { const o = { ...state.orders.find(x => x.id === b.dataset.id) }; o.status = OFLOW[OFLOW.indexOf(o.status) + 1] || o.status; if (await applyOrder(o)) rerender(); },
+  'o-save': async b => {
+    const f = $('#oform'), base = state.orders.find(x => x.id === b.dataset.id) || {}, p = state.products.find(x => x.id === f.product_id.value);
+    if (!f.customer.value.trim()) { toast('Informe o nome do cliente.', true); f.customer.focus(); return; }
+    if (!p && !base.product_name) { toast('Escolha a peça.', true); return; }
+    const o = { ...base, customer: f.customer.value.trim(), contact: f.contact.value.trim(), product_id: p?.id || base.product_id || null, product_name: p?.name || base.product_name, qty: Math.max(1, Math.round(num(f.qty.value))), color: f.color.value.trim(), unit_price: num(f.unit_price.value), status: f.status.value, due_date: f.due_date.value, notes: f.notes.value };
+    if (await applyOrder(o)) { closeModal(); rerender(); }
   },
   'f-new': () => openFilament(null),
   'f-edit': b => openFilament(state.filaments.find(f => f.id === b.dataset.id)),
