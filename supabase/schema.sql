@@ -75,6 +75,7 @@ create table if not exists public.transactions (
 create table if not exists public.trends (
   id uuid primary key default gen_random_uuid(),
   term text not null,
+  category text not null default 'Geral',
   interest int not null default 0 check (interest between 0 and 100),
   notes text default '',
   updated_at timestamptz not null default now(),

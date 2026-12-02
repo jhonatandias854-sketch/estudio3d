@@ -67,11 +67,11 @@ function seed() {
     t(m(1), 'receita', 'Venda', 'Feira de artesanato', 486), t(m(1), 'receita', 'Venda', '2x Vaso espiral', 119.8), t(m(1), 'despesa', 'Filamento', 'PLA Silk Dourado', 119.9), t(m(1), 'despesa', 'Marketing', 'Impulsionamento Instagram', 50),
     t(m(0), 'receita', 'Venda', '5x Chaveiro com nome', 90), t(m(0), 'receita', 'Venda', '2x Dragão articulado', 99.8), t(m(0), 'despesa', 'Energia', 'Parte da conta de luz', 48)
   ];
-  const tr = (term, interest, notes) => ({ id: uid(), term, interest, notes, updated_at: new Date().toISOString() });
+  const tr = (term, interest, notes, category = 'Geral') => ({ id: uid(), term, category, interest, notes, updated_at: new Date().toISOString() });
   const trends = [
-    tr('dragão articulado', 82, 'Exemplo: procura alta perto do Dia das Crianças e do Natal.'),
-    tr('chaveiro personalizado', 74, 'Exemplo: bom para encomendas de empresas e festas.'),
-    tr('vaso 3d', 55, ''), tr('suporte para controle', 48, ''), tr('luminária 3d', 40, '')
+    tr('dragão articulado', 82, 'Exemplo: procura alta perto do Dia das Crianças e do Natal.', 'Brinquedos'),
+    tr('chaveiro personalizado', 74, 'Exemplo: bom para encomendas de empresas e festas.', 'Personalizados'),
+    tr('vaso 3d', 55, '', 'Decoração'), tr('suporte para controle', 48, '', 'Utilidades'), tr('luminária 3d', 40, '', 'Decoração')
   ];
   return { sample: true, settings: { ...DEFAULTS }, filaments: [preto, branco, laranja, dourado], products, transactions, trends };
 }
@@ -120,7 +120,8 @@ class SupaStore {
 // ---------- estado ----------
 let store, sb = null, session = null, loaded = false, pub = null;
 const state = { settings: { ...DEFAULTS }, filaments: [], products: [], transactions: [], trends: [] };
-const ui = { cat: 'Todas', q: '', pfilter: 'todos', finMonth: monthKey(todayStr()), finAll: false, compare: new Set() };
+const ui = { cat: 'Todas', q: '', pfilter: 'todos', finMonth: monthKey(todayStr()), finAll: false, compare: new Set(), tcat: 'Todas', geo: 'BR' };
+try { const g = localStorage.getItem('estudio3d:geo'); if (/^BR(-[A-Z]{2})?$/.test(g || '')) ui.geo = g; } catch {}
 const app = $('#app');
 const fil = id => state.filaments.find(f => f.id === id);
 
@@ -623,29 +624,49 @@ function openTx(t) {
 }
 
 // ---------- tendências ----------
-const trendLinks = term => {
-  const q = encodeURIComponent(term);
-  return [['Google Trends', `https://trends.google.com/trends/explore?geo=BR&date=today%203-m&q=${q}`], ['MakerWorld', `https://makerworld.com/pt/search/models?keyword=${q}`], ['Preços no Mercado Livre', `https://lista.mercadolivre.com.br/${encodeURIComponent(term.trim().replace(/\s+/g, '-'))}`]];
+const TREND_CATS = ['Decoração', 'Natal', 'Brinquedos', 'Utilidades', 'Personalizados', 'Geral'];
+const TREND_GCAT = { 'Decoração': 11, 'Natal': 11 }; // 11 = categoria "Casa e jardim" no Google Trends
+const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
+const gtrends = (terms, cat) => `https://trends.google.com/trends/explore?geo=${ui.geo}&date=today%203-m${TREND_GCAT[cat] ? '&cat=' + TREND_GCAT[cat] : ''}&q=${terms.slice(0, 5).map(encodeURIComponent).join(',')}`;
+const trendLinks = t => {
+  const q = encodeURIComponent(t.term);
+  return [['Google Trends', gtrends([t.term], t.category)], ['MakerWorld', `https://makerworld.com/pt/search/models?keyword=${q}`], ['Preços no Mercado Livre', `https://lista.mercadolivre.com.br/${encodeURIComponent(t.term.trim().replace(/\s+/g, '-'))}`]];
 };
-const compareHref = () => `https://trends.google.com/trends/explore?geo=BR&date=today%203-m&q=${[...ui.compare].slice(0, 5).map(encodeURIComponent).join(',')}`;
-VIEWS.tendencias = () => head('Tendências', 'Acompanhe o que as pessoas estão procurando. Abra no Google Trends para ver o interesse real no Brasil e anote a nota de 0 a 100 aqui.',
-  `<a class="btn ghost" href="https://trends.google.com/trending?geo=BR" target="_blank" rel="noopener">Em alta agora no Brasil</a>`) + `
-  <form id="trform" class="toolbar"><input name="term" placeholder="Novo termo, ex.: suporte de celular" aria-label="Novo termo"><button class="btn" type="submit">Adicionar</button>
-    <a class="btn orange ${ui.compare.size < 2 ? 'off' : ''}" id="cmp" href="${compareHref()}" target="_blank" rel="noopener">Comparar selecionados (${ui.compare.size})</a></form>
-  <p class="small muted" style="margin:-4px 0 16px">Com o Supabase conectado, você pode pedir ao Claude para pesquisar as tendências e atualizar as notas desta lista.</p>
-  ${state.trends.length ? `<div class="fcards">${[...state.trends].sort((a, b) => num(b.interest) - num(a.interest)).map(t => `<div class="trend">
+const compareHref = () => gtrends([...ui.compare], ui.tcat);
+const shownTrends = () => [...state.trends].filter(t => ui.tcat === 'Todas' || (t.category || 'Geral') === ui.tcat).sort((a, b) => num(b.interest) - num(a.interest));
+VIEWS.tendencias = () => {
+  const list = shownTrends(), cats = ['Todas', ...TREND_CATS.filter(c => state.trends.some(t => (t.category || 'Geral') === c))];
+  if (!cats.includes(ui.tcat)) ui.tcat = 'Todas';
+  const top = list.slice(0, 5).map(t => t.term);
+  return head('Tendências', 'Acompanhe o que as pessoas estão procurando. Filtre por categoria e região, abra no Google Trends para ver o interesse real e anote a nota de 0 a 100 aqui.',
+  `<a class="btn ghost" href="https://trends.google.com/trending?geo=${ui.geo}" target="_blank" rel="noopener">Em alta agora${ui.geo === 'BR' ? ' no Brasil' : ' em ' + ui.geo.slice(3)}</a>`) + `
+  <form id="trform" class="toolbar"><input name="term" placeholder="Novo termo, ex.: vaso decorativo 3d" aria-label="Novo termo">
+    <select name="category" aria-label="Categoria do termo" style="flex:0 1 170px">${TREND_CATS.map(c => `<option ${c === (ui.tcat === 'Todas' ? 'Decoração' : ui.tcat) ? 'selected' : ''}>${c}</option>`).join('')}</select>
+    <button class="btn" type="submit">Adicionar</button></form>
+  <div class="toolbar">
+    <div class="chips" role="group" aria-label="Filtrar por categoria" style="margin:0;flex:1 1 auto">${cats.map(c => `<button class="chip" data-act="tr-filter" data-v="${esc(c)}" aria-pressed="${c === ui.tcat}">${esc(c)}</button>`).join('')}</div>
+    <select id="tgeo" aria-label="Região" style="flex:0 1 160px"><option value="BR">Brasil todo</option>${UFS.map(u => `<option value="BR-${u}" ${ui.geo === 'BR-' + u ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
+  <div class="toolbar">
+    ${ui.tcat !== 'Todas' && top.length > 1 ? `<a class="btn orange" href="${gtrends(top, ui.tcat)}" target="_blank" rel="noopener">Comparar top ${top.length} de ${esc(ui.tcat)}</a>` : ''}
+    <a class="btn ghost ${ui.compare.size < 2 ? 'off' : ''}" id="cmp" href="${compareHref()}" target="_blank" rel="noopener">Comparar selecionados (${ui.compare.size})</a></div>
+  <p class="small muted" style="margin:-4px 0 16px">${TREND_GCAT[ui.tcat] ? 'Em Decoração e Natal, o Google Trends abre já filtrado na categoria "Casa e jardim". ' : ''}Peça ao Claude para pesquisar tendências de uma categoria e atualizar esta lista.</p>
+  ${list.length ? `<div class="fcards">${list.map(t => `<div class="trend">
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:start"><div><h3>${esc(t.term)}</h3><div class="small muted">Atualizado em ${dateBR(String(t.updated_at || '').slice(0, 10))}</div></div><span class="score">${fmt(num(t.interest))}</span></div>
+    <select data-act="tr-cat" data-id="${esc(t.id)}" aria-label="Categoria de ${esc(t.term)}">${TREND_CATS.map(c => `<option ${c === (t.category || 'Geral') ? 'selected' : ''}>${c}</option>`).join('')}</select>
     <input type="range" min="0" max="100" value="${num(t.interest)}" data-act="tr-score" data-id="${esc(t.id)}" aria-label="Interesse de 0 a 100 para ${esc(t.term)}">
     <textarea data-act="tr-notes" data-id="${esc(t.id)}" placeholder="Anotações: época de pico, preço praticado, ideias…" aria-label="Anotações">${esc(t.notes)}</textarea>
-    <div class="links">${trendLinks(t.term).map(([l, h]) => `<a class="btn ghost sm" href="${h}" target="_blank" rel="noopener">${l}</a>`).join('')}</div>
+    <div class="links">${trendLinks(t).map(([l, h]) => `<a class="btn ghost sm" href="${h}" target="_blank" rel="noopener">${l}</a>`).join('')}</div>
     <div style="display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap"><label class="check small"><input type="checkbox" data-act="tr-cmp" data-term="${esc(t.term)}" ${ui.compare.has(t.term) ? 'checked' : ''}> Comparar</label>
       <span style="display:flex;gap:6px"><button class="btn ghost sm" data-act="tr-idea" data-term="${esc(t.term)}">Virar peça</button><button class="btn danger sm" data-act="del" data-t="trends" data-id="${esc(t.id)}">Excluir</button></span></div></div>`).join('')}</div>`
-  : '<div class="empty">Adicione termos para acompanhar.</div>'}`;
+  : '<div class="empty">Nenhum termo nesta categoria ainda.</div>'}`;
+};
 afterRender.tendencias = () => {
   $('#trform').addEventListener('submit', async e => {
     e.preventDefault(); const term = e.target.term.value.trim(); if (!term) return;
-    if (await save('trends', { term, interest: 0, notes: '', updated_at: new Date().toISOString() }, 'Termo adicionado')) renderAdmin('tendencias');
+    if (await save('trends', { term, category: e.target.category.value, interest: 0, notes: '', updated_at: new Date().toISOString() }, 'Termo adicionado')) renderAdmin('tendencias');
   });
+  $('#tgeo').value = ui.geo;
+  $('#tgeo').addEventListener('change', e => { ui.geo = e.target.value; lsSet('estudio3d:geo', ui.geo); renderAdmin('tendencias'); });
   for (const el of $$('[data-act=tr-score]')) el.addEventListener('input', () => { el.closest('.trend').querySelector('.score').textContent = el.value; });
 };
 
@@ -771,6 +792,7 @@ const ACTS = {
     const row = { id: b.dataset.id || undefined, date: f.date.value || todayStr(), kind: f.kind.value, category: f.category.value.trim() || 'Outros', description: f.description.value.trim(), amount: r2(amount), product_id: b.dataset.pid || null };
     if (await save('transactions', row, 'Lançamento salvo')) { closeModal(); rerender(); }
   },
+  'tr-filter': b => { ui.tcat = b.dataset.v; renderAdmin('tendencias'); },
   'tr-cmp': b => { b.checked ? ui.compare.add(b.dataset.term) : ui.compare.delete(b.dataset.term); const a = $('#cmp'); a.href = compareHref(); a.textContent = `Comparar selecionados (${ui.compare.size})`; a.classList.toggle('off', ui.compare.size < 2); if (ui.compare.size > 5) toast('O Google Trends compara até 5 termos.'); },
   'tr-idea': b => openProduct({ ...{ name: b.dataset.term.replace(/^./, c => c.toUpperCase()), category: '', description: '', image: '', makerworld_url: `https://makerworld.com/pt/search/models?keyword=${encodeURIComponent(b.dataset.term)}`, license: 'nao_verificada', notes: '', materials: [{ filament_id: state.filaments[0]?.id || '', grams: '' }], grams_real: null, print_hours: '', labor_min: 10, extra_cost: 0, margin: null, price_manual: null, availability: 'Sob encomenda', published: false } }),
   del: async b => {
@@ -788,7 +810,7 @@ const ACTS = {
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
-  const a = b.dataset.act; if (['pub', 'tr-cmp', 'tr-score', 'tr-notes'].includes(a)) return;
+  const a = b.dataset.act; if (['pub', 'tr-cmp', 'tr-score', 'tr-notes', 'tr-cat'].includes(a)) return;
   if (b.tagName === 'A' && a !== 'jump' && a !== 'retry') return;
   if (a === 'retry') { e.preventDefault(); loaded = false; }
   ACTS[a]?.(b, e);
@@ -796,9 +818,10 @@ document.addEventListener('click', e => {
 document.addEventListener('change', async e => {
   const b = e.target.closest?.('[data-act]'); if (!b) return; const a = b.dataset.act;
   if (a === 'pub' || a === 'tr-cmp') return ACTS[a](b, e);
-  if (a === 'tr-score' || a === 'tr-notes') {
+  if (a === 'tr-score' || a === 'tr-notes' || a === 'tr-cat') {
     const t = state.trends.find(x => x.id === b.dataset.id); if (!t) return;
-    await save('trends', { ...t, [a === 'tr-score' ? 'interest' : 'notes']: a === 'tr-score' ? Math.round(num(b.value)) : b.value, updated_at: new Date().toISOString() }, 'Tendência atualizada');
+    const field = { 'tr-score': 'interest', 'tr-notes': 'notes', 'tr-cat': 'category' }[a];
+    if (await save('trends', { ...t, [field]: a === 'tr-score' ? Math.round(num(b.value)) : b.value, updated_at: new Date().toISOString() }, 'Tendência atualizada') && a === 'tr-cat') renderAdmin('tendencias');
   }
 });
 
