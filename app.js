@@ -34,8 +34,9 @@ const SELLABLE = ['comercial', 'comprada'];
 const AVAIL = ['Pronta entrega', 'Sob encomenda', 'Esgotado'];
 const TX_CATS = ['Venda', 'Filamento', 'Energia', 'Manutenção', 'Peças de reposição', 'Embalagem', 'Frete', 'Marketing', 'Impressora', 'Acessórios', 'Ferramentas', 'Outros'];
 const KIND = { receita: ['Receita', 'ok'], despesa: ['Despesa', 'bad'], investimento: ['Investimento', 'blue'] };
-const ADMIN = ['painel', 'pedidos', 'produtos', 'filamentos', 'financas', 'tendencias', 'config'];
-const TABLES = ['filaments', 'products', 'transactions', 'trends', 'orders'];
+const ADMIN = ['painel', 'pedidos', 'personalizados', 'produtos', 'filamentos', 'financas', 'tendencias', 'config'];
+const TABLES = ['filaments', 'products', 'transactions', 'trends', 'orders', 'custom_requests'];
+const RSTATUS = { novo: ['Novo', 'blue'], orcado: ['Orçado', 'warn'], aceito: ['Virou pedido', 'ok'], recusado: ['Recusado', 'bad'] };
 const OSTATUS = { novo: ['Novo', 'blue'], pago: ['Pago', 'warn'], imprimindo: ['Imprimindo', 'warn'], pronto: ['Pronto', 'ok'], enviado: ['Enviado', ''], cancelado: ['Cancelado', 'bad'] };
 const OFLOW = ['novo', 'pago', 'imprimindo', 'pronto', 'enviado'];
 
@@ -80,6 +81,19 @@ function seed() {
   return { sample: true, settings: { ...DEFAULTS }, filaments: [preto, branco, laranja, dourado], products, transactions, trends, orders };
 }
 
+// ---------- fotos dos pedidos personalizados ----------
+const blobToDataURL = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(b); });
+async function shrinkPhoto(file, max = 1600) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('formato de imagem não suportado')); i.src = url; });
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('não foi possível preparar a foto')), 'image/jpeg', 0.85));
+  } finally { URL.revokeObjectURL(url); }
+}
+
 // ---------- armazenamento ----------
 const LS_KEY = 'estudio3d:data:v1';
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -99,6 +113,9 @@ class LocalStore {
   async saveSettings(s) { this.d.settings = s; this.save(); }
   async catalog() { return this.d.products.filter(p => p.published); }
   async storeInfo() { return this.getSettings(); }
+  async sendRequest(row, blobs) { const photo_paths = await Promise.all(blobs.map(blobToDataURL)); await this.upsert('custom_requests', { ...row, photo_paths, status: 'novo' }); }
+  async photoUrls(paths) { return paths || []; }
+  async removePhotos() {}
   reset(data) { this.d = data || seed(); this.save(); }
 }
 
@@ -106,7 +123,7 @@ class SupaStore {
   constructor(sb) { this.mode = 'supabase'; this.sb = sb; }
   async q(p) { const { data, error } = await p; if (error) throw error; return data; }
   list(t) {
-    const o = { products: ['created_at', false], transactions: ['date', false], orders: ['created_at', false], filaments: ['name', true], trends: ['interest', false] }[t];
+    const o = { products: ['created_at', false], transactions: ['date', false], orders: ['created_at', false], custom_requests: ['created_at', false], filaments: ['name', true], trends: ['interest', false] }[t];
     return this.q(this.sb.from(t).select('*').order(o[0], { ascending: o[1] }));
   }
   upsert(t, row) { const r = { ...row }; if (!r.id) delete r.id; return this.q(this.sb.from(t).upsert(r).select().single()); }
@@ -118,6 +135,22 @@ class SupaStore {
     await this.q(this.sb.from('store_public').upsert({ id: 1, store_name: s.store_name, tagline: s.tagline, whatsapp: s.whatsapp, instagram: s.instagram, updated_at: now }));
   }
   catalog() { return this.q(this.sb.from('catalog').select('*')); }
+  async sendRequest(row, blobs) {
+    const photo_paths = [];
+    for (const b of blobs) {
+      const path = `uploads/${uid()}.jpg`;
+      const { error } = await this.sb.storage.from('pedidos').upload(path, b, { contentType: 'image/jpeg', upsert: false });
+      if (error) throw error; photo_paths.push(path);
+    }
+    const { error } = await this.sb.from('custom_requests').insert({ ...row, photo_paths });
+    if (error) throw error;
+  }
+  async photoUrls(paths) {
+    if (!paths?.length) return [];
+    const { data, error } = await this.sb.storage.from('pedidos').createSignedUrls(paths, 3600);
+    if (error) throw error; return data.map(d => d.signedUrl);
+  }
+  async removePhotos(paths) { if (paths?.length) await this.sb.storage.from('pedidos').remove(paths); }
   async storeInfo() { const r = await this.q(this.sb.from('store_public').select('store_name,tagline,whatsapp,instagram').eq('id', 1).maybeSingle()); const o = { ...DEFAULTS }; for (const k in r || {}) if (r[k]) o[k] = r[k]; return o; }
 }
 
@@ -256,13 +289,14 @@ const logo = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" heigh
 const ICONS = {
   painel: '<path d="M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z"/>',
   pedidos: '<path d="M9 2h6a1 1 0 0 1 1 1v1h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3V3a1 1 0 0 1 1-1zm1 2v2h4V4zM7 10v2h10v-2zm0 4v2h7v-2z"/>',
+  personalizados: '<path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v9.6l3.8-3.8 3 3 4.2-4.2L19 13.6V6zm4 1.5a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6z"/>',
   produtos: '<path d="M12 2 3 7v10l9 5 9-5V7zm0 2.3L18.6 8 12 11.7 5.4 8zM5 9.7l6 3.4v6.6l-6-3.3zm8 10v-6.6l6-3.4v6.7z"/>',
   filamentos: '<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 6a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 2.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/>',
   financas: '<path d="M4 20h16v2H4zm1-3h3V9H5zm5.5 0h3V4h-3zM16 17h3v-6h-3z"/>',
   tendencias: '<path d="m3 17 6-6 4 4 7-7v5h2V4h-9v2h5l-5 5-4-4-8 8z"/>',
   config: '<path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.4-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4L10.6 6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.4 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.7h4l.4-2.7a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/>'
 };
-const NAV = { painel: 'Painel', pedidos: 'Pedidos', produtos: 'Peças e custos', filamentos: 'Filamentos', financas: 'Finanças', tendencias: 'Tendências', config: 'Configurações' };
+const NAV = { painel: 'Painel', pedidos: 'Pedidos', personalizados: 'Sob medida', produtos: 'Peças e custos', filamentos: 'Filamentos', financas: 'Finanças', tendencias: 'Tendências', config: 'Configurações' };
 
 // ---------- roteamento ----------
 const route = () => (location.hash.slice(1) || 'loja');
@@ -304,12 +338,12 @@ async function renderShop(seq) {
   const prices = items.map(i => num(i.sale_price)).filter(Boolean), minPrice = prices.length ? Math.min(...prices) : 0;
   app.innerHTML = `
   <header class="top"><a class="brand" href="#loja">${logo}<span>${esc(info.store_name)}</span></a>
-    <nav><a href="#pecas" data-act="jump">Peças</a><a href="#como" data-act="jump">Como pedir</a>${ig ? `<a href="https://instagram.com/${esc(ig)}" target="_blank" rel="noopener">Instagram</a>` : ''}</nav></header>
+    <nav><a href="#pecas" data-act="jump">Peças</a><a href="#sob-medida" data-act="jump">Sob medida</a><a href="#como" data-act="jump">Como pedir</a>${ig ? `<a href="https://instagram.com/${esc(ig)}" target="_blank" rel="noopener">Instagram</a>` : ''}</nav></header>
   <section class="hero"><div class="wrap">
     <div class="copy">
       <h1>${esc(info.tagline)}</h1>
       <p>Escolha a peça, combine a cor e a gente imprime para você.</p>
-      <div class="cta"><a class="btn dark" href="#pecas" data-act="jump">Ver as peças</a>${wa ? `<a class="btn ghost" href="${waLink('Olá! Quero fazer um pedido de impressão 3D.')}" target="_blank" rel="noopener">Pedir pelo WhatsApp</a>` : ''}</div>
+      <div class="cta"><a class="btn dark" href="#pecas" data-act="jump">Ver as peças</a><a class="btn ghost" href="#sob-medida" data-act="jump">Pedido personalizado</a>${wa ? `<a class="btn ghost" href="${waLink('Olá! Quero fazer um pedido de impressão 3D.')}" target="_blank" rel="noopener">Pedir pelo WhatsApp</a>` : ''}</div>
       <div class="stats"><div><b>${items.length}</b>peças no catálogo</div>${minPrice ? `<div><b>${brl(minPrice)}</b>a partir de</div>` : ''}<div><b>${new Set(items.flatMap(i => i.colors || [])).size || '—'}</b>cores disponíveis</div></div>
     </div>
     ${heroArt()}
@@ -328,6 +362,14 @@ async function renderShop(seq) {
         ${link && av !== 'Esgotado' ? `<a class="btn orange sm" href="${link}" target="_blank" rel="noopener">Pedir no WhatsApp</a>` : ''}</div></article>`;
     }).join('')}</div>` : `<div class="empty"><b>Nenhuma peça publicada ainda.</b><span>As peças aparecem aqui quando forem marcadas como visíveis na gestão.</span></div>`}
   </div></section>
+  <section class="band custom" id="sob-medida"><div class="wrap custom-grid">
+    <div class="custom-copy">
+      <h2>Não achou o que queria?</h2>
+      <p>Manda uma foto de referência e conta como você imagina a peça. A gente avalia se dá para imprimir e responde com o orçamento pelo WhatsApp.</p>
+      <ul class="ticks"><li>Pode ser foto da internet, print ou desenho</li><li>Diga tamanho, cores e para quando precisa</li><li>Sem compromisso: você só confirma depois do orçamento</li></ul>
+    </div>
+    <div id="req-box">${requestForm()}</div>
+  </div></section>
   <section class="band how" id="como"><div class="wrap">
     <h2>Como pedir</h2>
     <div class="steps">
@@ -338,6 +380,55 @@ async function renderShop(seq) {
     ${wa ? `<p style="margin-top:24px"><a class="btn orange" href="${waLink('Olá! Quero fazer um pedido de impressão 3D.')}" target="_blank" rel="noopener">Falar no WhatsApp</a> <span class="nowrap" style="margin-left:8px">+${esc(wa)}</span></p>` : ''}
   </div></section>
   <footer class="band"><div class="wrap foot-site"><span>© ${new Date().getFullYear()} ${esc(info.store_name)}</span><a href="#painel">Área do gestor</a></div></footer>`;
+  bindRequestForm(wa);
+}
+function requestForm() {
+  return `<form id="req-form" class="req-form" novalidate>
+    <div class="grid2"><label class="f">Seu nome<input name="name" autocomplete="name" maxlength="120" required></label>
+      <label class="f">WhatsApp<input name="contact" type="tel" inputmode="tel" autocomplete="tel" maxlength="40" placeholder="(61) 99999-8888" required></label></div>
+    <label class="f">O que você quer?<textarea name="description" maxlength="2000" rows="4" required placeholder="Ex.: Dá para fazer assim? Um porta-retrato de coração com o nome Ana, igual ao da foto."></textarea></label>
+    <div class="f"><span>Fotos de referência <span class="h">(até 3)</span></span>
+      <label class="drop"><input type="file" name="photos" accept="image/*" multiple><span>📷 Escolher fotos</span></label>
+      <div class="req-thumbs" id="req-thumbs"></div></div>
+    <div class="grid3"><label class="f">Quantidade<input name="qty" inputmode="numeric" value="1"></label>
+      <label class="f">Tamanho aproximado<input name="size" maxlength="120" placeholder="ex.: 15 cm"></label>
+      <label class="f">Para quando<input type="date" name="due_date"></label></div>
+    <label class="f">Cores<input name="colors" maxlength="200" placeholder="ex.: dourado e vermelho"></label>
+    <label class="hp" aria-hidden="true">Site<input name="site" tabindex="-1" autocomplete="off"></label>
+    <button class="btn orange" type="submit">Enviar pedido</button>
+    <p class="small muted">Suas fotos ficam guardadas só para o orçamento.</p>
+  </form>`;
+}
+function bindRequestForm(wa) {
+  const form = $('#req-form'); if (!form) return;
+  let files = [];
+  const thumbs = () => { $('#req-thumbs').innerHTML = files.map((f, i) => `<figure><img src="${URL.createObjectURL(f)}" alt="Foto ${i + 1}"><button type="button" data-i="${i}" aria-label="Remover foto ${i + 1}">×</button></figure>`).join(''); };
+  form.photos.addEventListener('change', () => {
+    const add = [...form.photos.files].filter(f => f.type.startsWith('image/'));
+    files = [...files, ...add].slice(0, 3); form.photos.value = '';
+    if (add.length && files.length === 3) toast('Até 3 fotos por pedido.');
+    thumbs();
+  });
+  $('#req-thumbs').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (!b) return; files.splice(+b.dataset.i, 1); thumbs(); });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (form.site.value) return;
+    const v = k => form[k].value.trim();
+    const row = { name: v('name'), contact: v('contact'), description: v('description'), qty: Math.min(1000, Math.max(1, Math.round(num(v('qty')) || 1))), size: v('size') || null, colors: v('colors') || null, due_date: v('due_date') || null };
+    if (!row.name) { toast('Informe seu nome.', true); form.name.focus(); return; }
+    if (String(row.contact).replace(/\D/g, '').length < 10) { toast('Informe um WhatsApp com DDD.', true); form.contact.focus(); return; }
+    if (row.description.length < 5) { toast('Conte um pouco sobre a peça que você quer.', true); form.description.focus(); return; }
+    const btn = $('button[type=submit]', form); btn.disabled = true; btn.textContent = 'Enviando…';
+    try {
+      const blobs = []; for (const f of files) blobs.push(await shrinkPhoto(f));
+      await store.sendRequest(row, blobs);
+      if (store.mode === 'local') state.custom_requests = await store.list('custom_requests');
+      const msg = `Olá! Acabei de enviar um pedido personalizado pelo site${files.length ? ` (com ${files.length} foto${files.length > 1 ? 's' : ''})` : ''}: ${row.description.slice(0, 300)}`;
+      $('#req-box').innerHTML = `<div class="req-done"><b>Pedido enviado! 🎉</b><p>Recebemos sua descrição${files.length ? ' e as fotos' : ''}. Vamos avaliar e responder com o orçamento no WhatsApp ${esc(row.contact)}.</p>
+        ${wa ? `<a class="btn orange" href="https://wa.me/${wa}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Avisar no WhatsApp</a>` : ''}
+        <button class="btn ghost" type="button" data-act="req-again">Enviar outro pedido</button></div>`;
+    } catch (err) { console.error(err); toast('Não foi possível enviar: ' + (err.message || err), true); btn.disabled = false; btn.textContent = 'Enviar pedido'; }
+  });
 }
 
 // ---------- login ----------
@@ -361,12 +452,13 @@ function renderAdmin(r) {
   const local = store.mode === 'local';
   app.innerHTML = `<div class="admin">
     <aside class="side"><a class="brand" href="#painel">${logo}<span>Gestão</span></a>
-      <nav aria-label="Gestão">${ADMIN.map(k => `<a href="#${k}" ${k === r ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${ICONS[k]}</svg>${NAV[k]}</a>`).join('')}</nav>
+      <nav aria-label="Gestão">${ADMIN.map(k => `<a href="#${k}" ${k === r ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${ICONS[k]}</svg>${NAV[k]}${k === 'personalizados' && newReqs() ? `<span class="nbadge" aria-label="${newReqs()} novos">${newReqs()}</span>` : ''}</a>`).join('')}</nav>
       <div class="bottom"><a class="btn ghost sm" href="#loja">Ver a loja</a>${local ? '<span class="badge warn dot">Modo local</span>' : '<button class="btn ghost sm" data-act="logout">Sair</button>'}</div>
     </aside>
     <main class="main" id="view">${local ? `<div class="notice"><span>⚑</span><div><b>Modo local.</b> Os dados ficam só neste navegador e a loja ainda não aparece para outras pessoas. Conecte o Supabase (veja o README) para publicar de verdade.${store.d?.sample ? ' Os números atuais são <b>dados de exemplo</b>; apague em Configurações quando quiser começar.' : ''}</div></div>` : ''}${VIEWS[r]()}</main></div>`;
   afterRender[r]?.();
 }
+const newReqs = () => (state.custom_requests || []).filter(r => r.status === 'novo').length;
 const head = (title, sub, actions = '') => `<div class="head"><div><h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}</div>${actions}</div>`;
 const kpi = (l, v, d = '', cls = '') => `<div class="kpi"><span class="l">${l}</span><span class="v">${v}</span>${d ? `<span class="d ${cls}">${d}</span>` : ''}</div>`;
 
@@ -674,6 +766,56 @@ function openOrder(o) {
 }
 afterRender.pedidos = () => {};
 
+// ---------- pedidos personalizados (sob medida) ----------
+const reqWaMsg = r => {
+  const nome = String(r.name || '').split(' ')[0], loja = state.settings.store_name;
+  if (r.status === 'orcado' && num(r.quote) > 0) return `Olá, ${nome}! Vi seu pedido personalizado na ${loja}. Dá para fazer sim 😊 O orçamento fica em ${brl(num(r.quote))}${num(r.qty) > 1 ? ` (${r.qty} unidades)` : ''}.${r.admin_notes ? ' ' + r.admin_notes : ''} Posso seguir com o pedido?`;
+  if (r.status === 'recusado') return `Olá, ${nome}! Obrigado pelo pedido na ${loja}. Infelizmente essa peça não dá para fazermos agora.${r.admin_notes ? ' ' + r.admin_notes : ''}`;
+  return `Olá, ${nome}! Recebi seu pedido personalizado na ${loja}: "${String(r.description || '').slice(0, 120)}". Vou avaliar e já te passo o orçamento.`;
+};
+VIEWS.personalizados = () => {
+  const all = state.custom_requests || [], f = ui.rfilter || 'abertos';
+  const list = all.filter(r => f === 'todos' || (f === 'abertos' ? ['novo', 'orcado'].includes(r.status) : r.status === f));
+  const count = k => all.filter(r => r.status === k).length;
+  const chips = [['abertos', `Em aberto (${count('novo') + count('orcado')})`], ...Object.entries(RSTATUS).map(([k, [l]]) => [k, `${l} (${count(k)})`]), ['todos', 'Todos']];
+  return head('Sob medida', 'Pedidos personalizados que os clientes mandam pela loja, com descrição e fotos de referência. Responda com o orçamento e, se aceitarem, transforme em pedido com um toque.') + `
+  <div class="chips hscroll" role="group" aria-label="Filtrar pedidos personalizados" style="margin-top:0">${chips.map(([k, l]) => `<button class="chip" data-act="r-filter" data-v="${k}" aria-pressed="${k === f}">${l}</button>`).join('')}</div>
+  ${list.length ? `<div class="fcards">${list.map(r => {
+    const wa = waDigits(r.contact);
+    return `<div class="fcard">
+      <div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1"><h3>${esc(r.name)}</h3><div class="small muted">${new Date(r.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · ${esc(r.contact)}</div></div>
+        <span class="badge dot ${RSTATUS[r.status]?.[1] || ''}">${RSTATUS[r.status]?.[0] || esc(r.status)}</span></div>
+      ${(r.photo_paths || []).length ? `<div class="req-photos" data-rid="${esc(r.id)}">${r.photo_paths.map(() => '<a class="ph-wait" target="_blank" rel="noopener"><span class="spin"></span></a>').join('')}</div>` : '<div class="small muted">Sem foto</div>'}
+      <p style="margin:0;white-space:pre-wrap">${esc(r.description)}</p>
+      <div class="grid2 small"><div><span class="muted">Quantidade</span><br><b>${esc(r.qty)}</b></div><div><span class="muted">Para quando</span><br><b>${r.due_date ? dateBR(r.due_date) : '—'}</b></div>
+        ${r.size ? `<div><span class="muted">Tamanho</span><br><b>${esc(r.size)}</b></div>` : ''}${r.colors ? `<div><span class="muted">Cores</span><br><b>${esc(r.colors)}</b></div>` : ''}
+        ${num(r.quote) > 0 ? `<div><span class="muted">Orçamento</span><br><b>${brl(num(r.quote))}</b></div>` : ''}</div>
+      ${r.admin_notes ? `<div class="small muted">Obs.: ${esc(r.admin_notes)}</div>` : ''}
+      <div class="acts" style="justify-content:flex-start">
+        ${wa ? `<a class="btn orange sm" href="https://wa.me/${wa}?text=${encodeURIComponent(reqWaMsg(r))}" target="_blank" rel="noopener">${r.status === 'orcado' ? 'Enviar orçamento' : 'Responder no WhatsApp'}</a>` : ''}
+        ${['novo', 'orcado'].includes(r.status) ? `<button class="btn sm" data-act="r-quote" data-id="${esc(r.id)}">${r.status === 'orcado' ? 'Editar orçamento' : 'Orçar'}</button><button class="btn sm" data-act="r-order" data-id="${esc(r.id)}">Virar pedido</button>` : ''}
+        ${r.status === 'novo' ? `<button class="btn ghost sm" data-act="r-refuse" data-id="${esc(r.id)}">Recusar</button>` : ''}
+        <button class="btn danger sm" data-act="r-del" data-id="${esc(r.id)}">Excluir</button></div></div>`;
+  }).join('')}</div>` : `<div class="empty"><b>Nenhum pedido personalizado aqui.</b><span>Quando um cliente enviar um pedido pela seção “Não achou o que queria?” da loja, ele aparece nesta tela com as fotos.</span></div>`}`;
+};
+afterRender.personalizados = async () => {
+  for (const box of $$('.req-photos')) {
+    const r = state.custom_requests.find(x => x.id === box.dataset.rid); if (!r) continue;
+    try {
+      const urls = await store.photoUrls(r.photo_paths);
+      [...box.children].forEach((a, i) => { if (!urls[i]) return; a.href = urls[i]; a.className = ''; a.innerHTML = `<img src="${esc(urls[i])}" alt="Foto de referência ${i + 1} de ${esc(r.name)}" loading="lazy">`; });
+    } catch (e) { box.innerHTML = `<span class="small muted">Não foi possível carregar as fotos (${esc(e.message || e)})</span>`; }
+  }
+};
+function openQuote(r) {
+  openModal('Orçamento', `<form id="qform" style="display:grid;gap:14px" novalidate>
+    <p class="small muted" style="margin:0">${esc(r.name)} · ${esc(r.qty)} un. · ${esc(String(r.description).slice(0, 140))}</p>
+    <label class="f">Valor total (R$)<input name="quote" inputmode="decimal" value="${num(r.quote) > 0 ? fmt(num(r.quote), 2) : ''}" required></label>
+    <label class="f">Observação para o cliente <span class="h">(vai junto na mensagem)</span><textarea name="admin_notes" placeholder="ex.: fica pronto em 5 dias, na cor dourada">${esc(r.admin_notes || '')}</textarea></label></form>`,
+    `<button class="btn ghost" data-act="close">Cancelar</button><button class="btn" data-act="r-quote-save" data-id="${esc(r.id)}">Salvar orçamento</button>`, true);
+}
+const reqRow = r => { const { id, name, contact, description, qty, size, colors, due_date, photo_paths, status, quote, admin_notes, order_id, created_at } = r; return { id, name, contact, description, qty, size, colors, due_date: due_date || null, photo_paths: photo_paths || [], status, quote: quote === '' || quote == null ? null : r2(num(quote)), admin_notes: admin_notes || null, order_id: order_id || null, created_at, updated_at: new Date().toISOString() }; };
+
 // ---------- filamentos ----------
 VIEWS.filamentos = () => head('Filamentos', 'Preço por quilo e quanto sobra em cada rolo. Peças com filamento em falta ficam sinalizadas.', `<button class="btn" data-act="f-new">Novo filamento</button>`) +
   (state.filaments.length ? `<div class="fcards">${state.filaments.map(f => {
@@ -888,6 +1030,30 @@ const ACTS = {
     if (!p && !base.product_name) { toast('Escolha a peça.', true); return; }
     const o = { ...base, customer: f.customer.value.trim(), contact: f.contact.value.trim(), product_id: p?.id || base.product_id || null, product_name: p?.name || base.product_name, qty: Math.max(1, Math.round(num(f.qty.value))), color: f.color.value.trim(), unit_price: num(f.unit_price.value), status: f.status.value, due_date: f.due_date.value, notes: f.notes.value };
     if (await applyOrder(o)) { closeModal(); rerender(); }
+  },
+  'req-again': () => { $('#req-box').innerHTML = requestForm(); bindRequestForm(String(pub?.info?.whatsapp || '').replace(/\D/g, '')); },
+  'r-filter': b => { ui.rfilter = b.dataset.v; renderAdmin('personalizados'); },
+  'r-quote': b => openQuote(state.custom_requests.find(r => r.id === b.dataset.id)),
+  'r-quote-save': async b => {
+    const f = $('#qform'), r = state.custom_requests.find(x => x.id === b.dataset.id), v = num(f.quote.value);
+    if (!(v > 0)) { toast('Informe o valor do orçamento.', true); f.quote.focus(); return; }
+    if (await save('custom_requests', reqRow({ ...r, quote: v, admin_notes: f.admin_notes.value.trim(), status: 'orcado' }), 'Orçamento salvo. Toque em “Enviar orçamento” para mandar no WhatsApp.')) { closeModal(); rerender(); }
+  },
+  'r-refuse': async b => { const r = state.custom_requests.find(x => x.id === b.dataset.id); if (await save('custom_requests', reqRow({ ...r, status: 'recusado' }), 'Pedido marcado como recusado')) rerender(); },
+  'r-order': async b => {
+    const r = state.custom_requests.find(x => x.id === b.dataset.id); if (!r) return;
+    const qty = Math.max(1, num(r.qty)), unit = num(r.quote) > 0 ? r2(num(r.quote) / qty) : 0;
+    const o = { customer: r.name, contact: r.contact, product_id: null, product_name: 'Personalizado: ' + String(r.description).split('\n')[0].slice(0, 60), qty, color: r.colors || '', unit_price: unit, status: 'novo', due_date: r.due_date || '', notes: [r.description, r.size ? 'Tamanho: ' + r.size : '', r.admin_notes || ''].filter(Boolean).join(' · ') };
+    if (!await applyOrder(o)) return;
+    const created = state.orders.find(x => x.customer === o.customer && x.product_name === o.product_name);
+    await save('custom_requests', reqRow({ ...r, status: 'aceito', order_id: created?.id || null }), 'Virou pedido! Ele já está em Pedidos.');
+    location.hash = 'pedidos';
+  },
+  'r-del': async b => {
+    if (!b.dataset.armed) { b.dataset.armed = '1'; const old = b.textContent; b.textContent = 'Toque de novo para excluir'; setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = old; } }, 3500); return; }
+    const r = state.custom_requests.find(x => x.id === b.dataset.id);
+    try { await store.removePhotos(r?.photo_paths); await store.remove('custom_requests', b.dataset.id); state.custom_requests = await store.list('custom_requests'); toast('Pedido excluído com as fotos'); rerender(); }
+    catch (e) { toast(errMsg(e), true); }
   },
   'f-new': () => openFilament(null),
   'f-edit': b => openFilament(state.filaments.find(f => f.id === b.dataset.id)),

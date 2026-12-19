@@ -45,3 +45,8 @@ Com o Supabase conectado ao Claude, você pode pedir coisas como:
 - "Lance uma despesa de R$ 99,90 de filamento PETG hoje."
 
 As tabelas são `products`, `filaments`, `transactions`, `trends` e `settings`.
+
+## Pedidos sob medida
+A loja tem a seção **“Não achou o que queria?”**, onde o cliente descreve a peça e envia até 3 fotos de referência.
+Os pedidos aparecem na gestão em **Sob medida**: lá você vê as fotos, faz o orçamento, responde pelo WhatsApp e transforma em pedido.
+Banco: rode `supabase/pedidos_personalizados.sql` (tabela `custom_requests` e bucket privado `pedidos`). O público só consegue enviar; só o gestor lê as fotos.
