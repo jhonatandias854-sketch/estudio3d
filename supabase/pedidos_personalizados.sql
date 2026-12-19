@@ -30,7 +30,7 @@ create policy admin_all on public.custom_requests for all to authenticated
 revoke all on public.custom_requests from anon;
 grant insert (name, contact, description, qty, size, colors, due_date, photo_paths) on public.custom_requests to anon;
 drop policy if exists public_send on public.custom_requests;
-create policy public_send on public.custom_requests for insert to anon
+create policy public_send on public.custom_requests for insert to anon, authenticated
   with check (
     status = 'novo' and quote is null and admin_notes is null and order_id is null
     and (select bool_and(p like 'uploads/%' and p not like '%..%') from unnest(photo_paths) p) is not false
@@ -42,7 +42,7 @@ values ('pedidos', 'pedidos', false, 8388608, array['image/jpeg', 'image/png', '
 on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists pedidos_public_upload on storage.objects;
-create policy pedidos_public_upload on storage.objects for insert to anon
+create policy pedidos_public_upload on storage.objects for insert to anon, authenticated
   with check (bucket_id = 'pedidos' and (storage.foldername(name))[1] = 'uploads');
 
 drop policy if exists pedidos_admin_read on storage.objects;
