@@ -34,7 +34,7 @@ const SELLABLE = ['comercial', 'comprada'];
 const AVAIL = ['Pronta entrega', 'Sob encomenda', 'Esgotado'];
 const TX_CATS = ['Venda', 'Filamento', 'Energia', 'Manutenção', 'Peças de reposição', 'Embalagem', 'Frete', 'Marketing', 'Impressora', 'Acessórios', 'Ferramentas', 'Outros'];
 const KIND = { receita: ['Receita', 'ok'], despesa: ['Despesa', 'bad'], investimento: ['Investimento', 'blue'] };
-const ADMIN = ['painel', 'pedidos', 'personalizados', 'produtos', 'filamentos', 'financas', 'tendencias', 'config'];
+const ADMIN = ['painel', 'pedidos', 'personalizados', 'calculadora', 'produtos', 'filamentos', 'financas', 'tendencias', 'config'];
 const TABLES = ['filaments', 'products', 'transactions', 'trends', 'orders', 'custom_requests'];
 const RSTATUS = { novo: ['Novo', 'blue'], orcado: ['Orçado', 'warn'], aceito: ['Virou pedido', 'ok'], recusado: ['Recusado', 'bad'] };
 const OSTATUS = { novo: ['Novo', 'blue'], pago: ['Pago', 'warn'], imprimindo: ['Imprimindo', 'warn'], pronto: ['Pronto', 'ok'], enviado: ['Enviado', ''], cancelado: ['Cancelado', 'bad'] };
@@ -287,6 +287,7 @@ function thumbSVG(colors, seedTxt = '') {
 const media = (img, colors, name) => img ? `<img src="${esc(img)}" alt="${esc(name)}" loading="lazy">` : thumbSVG(colors, name);
 const logo = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#ff5a1f"/><rect x="9" y="5" width="14" height="9" rx="2" fill="#1c1a18"/><polygon points="12,14 20,14 17.5,18 14.5,18" fill="#1c1a18"/><rect x="7" y="21" width="18" height="2.6" rx="1.3" fill="#fff"/><rect x="9" y="24.6" width="14" height="2.6" rx="1.3" fill="#fff" opacity=".8"/></svg>`;
 const ICONS = {
+  calculadora: '<path d="M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm1 3v4h10V5zm0 7v2h2v-2zm4 0v2h2v-2zm4 0v6h2v-6zm-8 4v2h2v-2zm4 0v2h2v-2z"/>',
   painel: '<path d="M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z"/>',
   pedidos: '<path d="M9 2h6a1 1 0 0 1 1 1v1h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3V3a1 1 0 0 1 1-1zm1 2v2h4V4zM7 10v2h10v-2zm0 4v2h7v-2z"/>',
   personalizados: '<path d="M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v9.6l3.8-3.8 3 3 4.2-4.2L19 13.6V6zm4 1.5a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6z"/>',
@@ -296,7 +297,7 @@ const ICONS = {
   tendencias: '<path d="m3 17 6-6 4 4 7-7v5h2V4h-9v2h5l-5 5-4-4-8 8z"/>',
   config: '<path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.4-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4L10.6 6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.4 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.7h4l.4-2.7a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/>'
 };
-const NAV = { painel: 'Painel', pedidos: 'Pedidos', personalizados: 'Sob medida', produtos: 'Peças e custos', filamentos: 'Filamentos', financas: 'Finanças', tendencias: 'Tendências', config: 'Configurações' };
+const NAV = { painel: 'Painel', pedidos: 'Pedidos', personalizados: 'Sob medida', calculadora: 'Calculadora', produtos: 'Peças e custos', filamentos: 'Filamentos', financas: 'Finanças', tendencias: 'Tendências', config: 'Configurações' };
 
 // ---------- roteamento ----------
 const route = () => (location.hash.slice(1) || 'loja');
@@ -591,7 +592,7 @@ function calcHTML(c, p) {
     ${c.missing ? '<span class="badge warn dot">Falta filamento para esta peça</span>' : ''}`;
 }
 function openProduct(p) {
-  const isNew = !p;
+  const isNew = !p?.id;
   p = p ? structuredClone(p) : { name: '', category: '', description: '', image: '', makerworld_url: '', license: 'nao_verificada', notes: '', materials: [{ filament_id: state.filaments[0]?.id || '', grams: '' }], grams_real: null, print_hours: '', labor_min: 10, extra_cost: 0, margin: null, price_manual: null, availability: 'Sob encomenda', published: false };
   if (!p.materials?.length) p.materials = [{ filament_id: '', grams: '' }];
   const cats = [...new Set(state.products.map(x => x.category).filter(Boolean))];
@@ -669,6 +670,76 @@ function openSell(p) {
   const f = $('#sform'), t = () => { $('#stot').textContent = `Total: ${brl(num(f.qty.value) * num(f.price.value))} · lucro estimado ${brl(num(f.qty.value) * (num(f.price.value) * (1 - num(state.settings.fee) / 100) - c.cost))}`; };
   f.addEventListener('input', t); t();
 }
+
+// ---------- calculadora rápida ----------
+// "4h54m", "4h54", "4:54", "4,9" ou "294min" → horas
+function parseHours(v) {
+  const t = String(v ?? '').trim().toLowerCase().replace(/\s/g, '');
+  if (!t) return 0;
+  let m = t.match(/^(?:(\d+(?:[.,]\d+)?)h)?(?:(\d+(?:[.,]\d+)?)m(?:in)?)?$/);
+  if (m && (m[1] || m[2])) return num(m[1] || 0) + num(m[2] || 0) / 60;
+  m = t.match(/^(\d+):(\d{1,2})$/); if (m) return num(m[1]) + num(m[2]) / 60;
+  return num(t);
+}
+const CALC_KEY = 'estudio3d.calc';
+const calcBlank = () => ({ name: '', materials: [{ filament_id: state.filaments.find(f => f.in_stock)?.id || state.filaments[0]?.id || '', grams: '' }], grams_real: '', time: '', labor_min: 10, extra_cost: 0, qty: 1, margin: '', price_manual: '' });
+function calcDraft() {
+  if (!ui.calc) { try { ui.calc = JSON.parse(localStorage.getItem(CALC_KEY)) || null; } catch { ui.calc = null; } }
+  if (!ui.calc?.materials?.length) ui.calc = { ...calcBlank(), ...(ui.calc || {}), materials: calcBlank().materials };
+  return ui.calc;
+}
+function readCalc(form) {
+  const fd = new FormData(form), g = k => fd.get(k) ?? '';
+  return { name: g('name'), materials: $$('[data-line]', form).map(l => ({ filament_id: $('select', l).value, grams: $('input', l).value })),
+    grams_real: g('grams_real'), time: g('time'), labor_min: g('labor_min'), extra_cost: g('extra_cost'), qty: g('qty'), margin: g('margin'), price_manual: g('price_manual') };
+}
+const calcPiece = d => ({ name: d.name, materials: d.materials, grams_real: d.grams_real, print_hours: parseHours(d.time), labor_min: d.labor_min, extra_cost: d.extra_cost, margin: d.margin, price_manual: d.price_manual });
+function calcQuoteText(d, c) {
+  const q = Math.max(1, Math.round(num(d.qty) || 1));
+  return `${d.name || 'Peça personalizada'}${q > 1 ? ` (${q} unidades)` : ''}\n` +
+    `Valor: ${brl(c.price)}${q > 1 ? ` cada · total ${brl(c.price * q)}` : ''}\n` +
+    `Prazo de impressão: cerca de ${fmt(c.h * q, 1)} h`;
+}
+function calcResult(d) {
+  const c = calc(calcPiece(d)), q = Math.max(1, Math.round(num(d.qty) || 1));
+  const none = !(c.est > 0) && !(num(d.grams_real) > 0);
+  return none ? `<div class="muted small">Preencha o filamento, as gramas e o tempo para ver o custo.</div><div class="tot">${brl(0)}</div>`
+    : calcHTML(c, calcPiece(d)) + (q > 1 ? `<div class="lines" style="margin-top:4px"><div><span>${q} unidades · custo</span><span>${brl(c.cost * q)}</span></div><div><span>${q} unidades · venda</span><span><b>${brl(c.price * q)}</b></span></div><div style="border:0"><span>${q} unidades · lucro</span><span>${brl(c.profit * q)}</span></div></div>` : '');
+}
+VIEWS.calculadora = () => {
+  const d = calcDraft();
+  return head('Calculadora de custo', 'Calcule o preço de uma peça sem cadastrar: escolha o filamento, as gramas e o tempo que o Bambu Studio mostra. Usa os mesmos valores de energia, desgaste, falhas e margem das Configurações.',
+    `<button class="btn ghost" data-act="c-clear">Limpar</button>`) + `
+  <form id="cform" class="pform" novalidate onsubmit="return false">
+    <div class="panel" style="display:grid;gap:14px">
+      <label class="f">Nome da peça (opcional)<input name="name" value="${esc(d.name)}" placeholder="ex.: Marcador de taça"></label>
+      <div class="f" style="font-size:14px;font-weight:500">Filamentos e gramas</div>
+      <div id="mlines" style="display:grid;gap:8px">${d.materials.map(mline).join('')}</div>
+      <button type="button" class="btn ghost sm" data-act="mline-add" style="justify-self:start">+ Filamento</button>
+      <div class="grid3">
+        <label class="f">Tempo de impressão<input name="time" value="${esc(d.time)}" placeholder="ex.: 4h54m" autocomplete="off"><span class="h">Como aparece no Bambu: 4h54m, 4:54 ou 4,9</span></label>
+        <label class="f">Peso real (g)<input name="grams_real" inputmode="decimal" value="${esc(d.grams_real)}" placeholder="opcional"><span class="h">Com torre e purgas, se souber.</span></label>
+        <label class="f">Acabamento (min)<input name="labor_min" inputmode="decimal" value="${esc(d.labor_min)}"><span class="h">Tirar suporte, lixar, montar.</span></label>
+      </div>
+      <div class="grid3">
+        <label class="f">Outros custos (R$)<input name="extra_cost" inputmode="decimal" value="${esc(d.extra_cost)}"><span class="h">Ímã, argola, tag…</span></label>
+        <label class="f">Quantidade<input name="qty" inputmode="numeric" value="${esc(d.qty)}"><span class="h">Peças iguais no pedido.</span></label>
+        <label class="f">Margem (%)<input name="margin" inputmode="decimal" value="${esc(d.margin)}" placeholder="padrão: ${fmt(state.settings.margin)}%"><span class="h">Lucro sobre o custo.</span></label>
+      </div>
+      <label class="f">Preço que você quer cobrar (R$)<input name="price_manual" inputmode="decimal" value="${esc(d.price_manual)}" placeholder="vazio = usa o preço sugerido"><span class="h">Preencha para ver o lucro de um preço já combinado.</span></label>
+      <div class="acts" style="justify-content:flex-start;flex-wrap:wrap">
+        <button type="button" class="btn" data-act="c-save">Salvar como peça</button>
+        <button type="button" class="btn ghost" data-act="c-copy">Copiar orçamento</button>
+      </div>
+    </div>
+    <aside class="calc" id="calc" aria-live="polite">${calcResult(d)}</aside>
+  </form>`;
+};
+afterRender.calculadora = () => {
+  const form = $('#cform');
+  const upd = () => { ui.calc = readCalc(form); try { localStorage.setItem(CALC_KEY, JSON.stringify(ui.calc)); } catch {} $('#calc').innerHTML = calcResult(ui.calc); };
+  form.addEventListener('input', upd); form.addEventListener('change', upd);
+};
 
 // ---------- pedidos ----------
 async function deductStock(p, qty) {
@@ -996,9 +1067,12 @@ const ACTS = {
   close: () => closeModal(),
   logout: async () => { await sb.auth.signOut(); loaded = false; location.hash = 'loja'; },
   'p-new': () => openProduct(null),
+  'c-clear': () => { ui.calc = calcBlank(); try { localStorage.removeItem(CALC_KEY); } catch {} rerender(); },
+  'c-save': () => { const d = readCalc($('#cform')), p = calcPiece(d); openProduct({ name: d.name || 'Nova peça', category: '', description: '', image: '', makerworld_url: '', license: 'nao_verificada', notes: d.time ? `Tempo no Bambu: ${d.time}` : '', materials: p.materials, grams_real: d.grams_real || null, print_hours: r2(p.print_hours), labor_min: d.labor_min, extra_cost: d.extra_cost, margin: d.margin || null, price_manual: d.price_manual || null, availability: 'Sob encomenda', published: false }); },
+  'c-copy': async () => { const d = readCalc($('#cform')), c = calc(calcPiece(d)); if (!(c.cost > 0)) return toast('Preencha o filamento e o tempo primeiro.', true); try { await navigator.clipboard.writeText(calcQuoteText(d, c)); toast('Orçamento copiado'); } catch { toast('Não consegui copiar.', true); } },
   'p-edit': b => openProduct(state.products.find(p => p.id === b.dataset.id)),
-  'mline-add': () => { $('#mlines').insertAdjacentHTML('beforeend', mline({ filament_id: '', grams: '' })); },
-  'mline-del': b => { const box = $('#mlines'); if (box.children.length > 1) b.closest('[data-line]').remove(); else { $('select', b.closest('[data-line]')).value = ''; $('input', b.closest('[data-line]')).value = ''; } $('#pform').dispatchEvent(new Event('input')); },
+  'mline-add': () => { $('#mlines').insertAdjacentHTML('beforeend', mline({ filament_id: '', grams: '' })); $('#mlines').closest('form').dispatchEvent(new Event('input')); },
+  'mline-del': b => { const box = $('#mlines'); if (box.children.length > 1) b.closest('[data-line]').remove(); else { $('select', b.closest('[data-line]')).value = ''; $('input', b.closest('[data-line]')).value = ''; } box.closest('form').dispatchEvent(new Event('input')); },
   'img-clear': b => { const f = $('#pform'); f.imagedata.value = ''; f.image.value = ''; $('#imgprev').innerHTML = thumbSVG([], ''); b.remove(); },
   'p-save': async b => {
     const form = $('#pform'), base = state.products.find(p => p.id === b.dataset.id) || {};

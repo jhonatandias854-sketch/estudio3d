@@ -50,3 +50,8 @@ As tabelas são `products`, `filaments`, `transactions`, `trends` e `settings`.
 A loja tem a seção **“Não achou o que queria?”**, onde o cliente descreve a peça e envia até 3 fotos de referência.
 Os pedidos aparecem na gestão em **Sob medida**: lá você vê as fotos, faz o orçamento, responde pelo WhatsApp e transforma em pedido.
 Banco: rode `supabase/pedidos_personalizados.sql` (tabela `custom_requests` e bucket privado `pedidos`). O público só consegue enviar; só o gestor lê as fotos.
+
+
+## Calculadora de custo
+
+Na gestão, a aba **Calculadora** dá o custo e o preço de uma peça sem cadastrar: escolha o filamento, as gramas e o tempo do Bambu Studio (aceita 4h54m, 4:54 ou 4,9). Usa os valores de energia, desgaste, falhas, mão de obra e margem das Configurações. Dá para copiar o orçamento para o WhatsApp ou salvar como peça.
